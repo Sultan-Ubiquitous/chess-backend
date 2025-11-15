@@ -4,17 +4,46 @@ import chess
 import random
 
 class Game:
-    def __init__(self, player1: WebSocket, player2: WebSocket, timed_game: bool):
+    def __init__(self, player1: WebSocket, player2: WebSocket):
         if random.choice([True, False]):
             self.white = player1
             self.black = player2
         else:
             self.black = player1
             self.white = player2
-        self.timed_game = timed_game
+        
         self.board = chess.Board()
-        self.start_time = datetime.now()
-    
+       
+    async def abort_game(self, player: WebSocket):
+        color = self.get_player_color(player)
+        await self.black.send_json({
+            "type": "game_over",
+            "msg": f"Game is over, {color} resigned.",
+            "reason": "resignation",
+            "winner": "black" if color == "white" else "white"
+        })
+        await self.white.send_json({
+            "type": "game_over",
+            "msg": f"Game is over, {color} resigned.",
+            "reason": "resignation",
+            "winner": "black" if color == "white" else "white"
+        })
+
+
+    async def declare_color(self):
+        await self.black.send_json({
+            "type": "game_start",
+            "color": "black",
+            "msg": "You are black"
+        })
+        await self.white.send_json({
+            "type": "game_start",
+            "color": "white",
+            "msg": "You are white"
+        })
+
+        
+
     def get_game_status(self):
         board = self.board
 
@@ -34,9 +63,9 @@ class Game:
         if board.is_fivefold_repetition():
             return {"is_over": True, "msg": "fivefold_repetition", "winner": None}
 
-        if self.timed_game and (datetime.now() - self.start_time >= timedelta(minutes=5)):
-            return {"is_over": True, "msg": "time_up", "winner": None}
-
+        if board.is_check():
+            return {"is_over": False, "msg": "check", "winner": None}
+        
         return {"is_over": False, "msg": "ongoing", "winner": None}
 
 
@@ -59,27 +88,64 @@ class Game:
 
 
 
-    def make_move(self, websocket: WebSocket, move_uci: str):
+    async def make_move(self, websocket: WebSocket, move_uci: str):
         status = self.get_game_status()
 
         if status["is_over"]:
-            return {"valid_move":False, "msg":f"Game over:{status["msg"]}", "winner":status["winner"]}
-        
+            await self.black.send_json({"valid_move":False, "msg": f"Game over:{status['msg']}", "winner":status["winner"]})
+            await self.white.send_json({"valid_move":False, "msg": f"Game over:{status['msg']}", "winner":status["winner"]})
+            return
 
         if not self.is_players_turn(websocket):
-            return {"valid_move": False, "msg": "Not your turn"}
+            await websocket.send_json({
+                "valid_move": False,
+                "msg": "Not your turn"
+            })
+            return
+
         try:
             move = chess.Move.from_uci(move_uci)
         except ValueError:
-            return{"valid_move": False, "msg": "Invalid move format"}
-    
-        if move in self.board.legal_moves:
-            self.board.push(move)
-            return {"valid_move": True,"msg":"Valid Move"}
-        else: 
-            return {"valid_move": False,"msg":"Illegal Move"}
+            await websocket.send_json({
+                "type": "move_response",
+                "valid_move": False,
+                "msg": "Invalid move format"
+            })
+            return
         
+        if move not in self.board.legal_moves:
+            await websocket.send_json({
+                "type": "move_response",
+                "valid_move": False,
+                "msg": "Illegal move"
+            })
+            return
 
+        self.board.push(move)
+        player_color = self.get_player_color(websocket)
 
-    
+        move_data = {
+            "type": "move_made",
+            "valid_move": True,
+            "move": move_uci,
+            "color": player_color,
+            "fen": self.board.fen(),
+            "is_check": status["msg"] == "check",
+            "turn": "white" if self.board.turn == chess.WHITE else "black"
+        }
+
+        await self.black.send_json(move_data)
+        await self.white.send_json(move_data)
+        
+        if status["is_over"]:
+            game_over_data = {
+                "type": "game_over",
+                "msg": f"Game over: {status['msg']}",
+                "reason": status["msg"],
+                "winner": status["winner"]
+            }
+            await self.black.send_json(game_over_data)
+            await self.white.send_json(game_over_data)
+
+        
 

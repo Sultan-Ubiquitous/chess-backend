@@ -1,7 +1,7 @@
-from Game import Game
+from .Game import Game
 from fastapi import WebSocket
 from typing import List, Optional
-from Messages import INIT_GAME, MAKE_MOVE
+from .Messages import *
 
 class GameManager:
     
@@ -12,28 +12,34 @@ class GameManager:
     
     async def add_user(self, websocket: WebSocket):
         self.users.append(websocket)
-        self._add_handler(websocket)
 
 
     async def remove_user(self, websocket:WebSocket):
         if websocket in self.users:
             self.users.remove(websocket)
     
-    async def _add_handler(self, websocket: WebSocket):
-        message = await websocket.receive_json()
+    async def handle_message(self, websocket: WebSocket, data):
+        message = data
 
         if(message["type"] == INIT_GAME):
             if(self.pending_user):
                 game = Game(self.pending_user, websocket)
                 self.games.append(game)
                 self.pending_user = None
+                await game.declare_color()
+                print("Game initialized")
             else:
                 self.pending_user = websocket
-        if(message["type"] == MAKE_MOVE):
-            game = next(g for g in self.games if g.player1 == websocket or g.player2 == websocket) or None
+                print("Pending user initialized")
+
+        elif(message["type"] == MAKE_MOVE):
+            game = next(g for g in self.games if g.black == websocket or g.white == websocket) or None
             if game:
                 await game.make_move(websocket, message["move"])
+        
+        elif(message["type"] == ABORT_GAME):
+            game = next(g for g in self.games if g.white == websocket or g.black == websocket) or None
+            if game:
+                await game.abort_game(websocket)
 
 
-    async def handle_message(self, websocket: WebSocket, message: str):
-        return

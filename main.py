@@ -9,11 +9,11 @@ game_manager = GameManager()
 async def get():
     return {"message": "Sup"}
 
-@app.websocket("/ws")
+@app.websocket("/chess")
 async def websocket_endpoint(websocket: WebSocket):
 
     await websocket.accept()
-    game_manager.add_user(websocket)
+    await game_manager.add_user(websocket)
     await websocket.send_text("User Connected")
 
     try:
@@ -23,7 +23,7 @@ async def websocket_endpoint(websocket: WebSocket):
 
     
     except WebSocketDisconnect:
-        game_manager.remove_user(websocket)
+        await game_manager.remove_user(websocket)
         print("Player disconnected")
 
     
